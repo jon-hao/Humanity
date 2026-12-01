@@ -22,7 +22,7 @@
     <link rel="icon" href="./icons/favicon-16.png" type="image/png" sizes="16x16" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="stylesheet" href="./styles.css?v=38" />
+    <link rel="stylesheet" href="./styles.css?v=39" />
   </head>
   <body>
     <div id="loginView" class="view login-view is-active">
@@ -222,7 +222,7 @@
           <input
             id="q"
             name="humanity-q"
-            type="search"
+            type="text"
             inputmode="search"
             placeholder="Search…"
             enterkeyhint="search"
@@ -251,7 +251,12 @@
       <header class="top fav-top">
         <button type="button" class="icon-btn" id="backBtn" title="Back" aria-label="Back">←</button>
         <h2 class="page-title" data-i18n="favorites">Favorites</h2>
-        <button type="button" class="text-btn" id="logoutBtn" data-i18n="logout">Log out</button>
+        <div class="fav-top-actions">
+          <button type="button" class="text-btn" id="favManageBtn" data-i18n="manage">
+            Manage
+          </button>
+          <button type="button" class="text-btn" id="logoutBtn" data-i18n="logout">Log out</button>
+        </div>
       </header>
       <div class="scroll-pane" id="favScroll">
         <div class="ptr-indicator" id="ptrFav" hidden>Release to refresh</div>
@@ -267,17 +272,6 @@
               Add actor
             </button>
           </div>
-          <form id="actorForm" class="actor-form" hidden>
-            <input
-              id="actorName"
-              type="search"
-              enterkeyhint="done"
-              autocomplete="off"
-              data-i18n-placeholder="actorName"
-              placeholder="Actor name"
-            />
-            <button type="submit" class="btn primary" data-i18n="add">Add</button>
-          </form>
           <div id="actorList" class="actor-list"></div>
         </section>
         <section class="fav-section fav-videos-section" aria-labelledby="favVideosTitle">
@@ -286,6 +280,36 @@
           </div>
           <main id="favList" class="grid"></main>
         </section>
+      </div>
+      <div class="fav-manage-bar" id="favManageBar" hidden>
+        <button type="button" class="btn danger" id="favDeleteSelected" data-i18n="deleteSelected">
+          Delete selected
+        </button>
+        <button type="button" class="btn primary" id="favManageDone" data-i18n="done">Done</button>
+      </div>
+    </div>
+
+    <div id="actorModal" class="actor-modal" hidden aria-hidden="true">
+      <div class="actor-modal-panel" role="dialog" aria-labelledby="actorModalTitle">
+        <header class="actor-modal-head">
+          <h3 id="actorModalTitle" data-i18n="addActor">Add actor</h3>
+          <button type="button" class="icon-btn actor-modal-close" id="actorModalClose" aria-label="×">
+            ×
+          </button>
+        </header>
+        <input
+          id="actorSearchInput"
+          class="actor-search-input"
+          type="text"
+          enterkeyhint="search"
+          autocomplete="off"
+          data-i18n-placeholder="actorSearchPlaceholder"
+          placeholder="Search actors…"
+        />
+        <div id="actorSearchResults" class="actor-search-results" aria-live="polite"></div>
+        <button type="button" class="btn ghost actor-add-typed" id="actorAddTyped" hidden>
+          <span data-i18n="addAsTyped">Add as typed</span>
+        </button>
       </div>
     </div>
 
@@ -299,11 +323,11 @@
       ></iframe>
     </div>
 
-    <script src="./js/config.js?v=38"></script>
-    <script src="./js/i18n.js?v=38"></script>
-    <script src="./js/api.js?v=38"></script>
-    <script src="./js/select.js?v=38"></script>
-    <script src="./js/preview.js?v=38"></script>
-    <script src="./js/app.js?v=38"></script>
+    <script src="./js/config.js?v=39"></script>
+    <script src="./js/i18n.js?v=39"></script>
+    <script src="./js/api.js?v=39"></script>
+    <script src="./js/select.js?v=39"></script>
+    <script src="./js/preview.js?v=39"></script>
+    <script src="./js/app.js?v=39"></script>
   </body>
 </html>

@@ -194,8 +194,34 @@ window.HumanityAPI = (function () {
     return hapi("hfav", { action: "has", id }, { method: "POST" });
   }
 
-  async function addActor(name) {
-    return hapi("hfav", { action: "addActor", name }, { method: "POST" });
+  async function addActor(name, thumb) {
+    const p = { action: "addActor", name };
+    if (thumb) p.thumb = thumb;
+    return hapi("hfav", p, { method: "POST" });
+  }
+
+  async function searchActors(q) {
+    return hapi(
+      "hfav",
+      { action: "searchActor", q: String(q || "").trim() },
+      { method: "POST", timeout: 30000 }
+    );
+  }
+
+  async function reorderFavorites(kind, ids) {
+    return hapi(
+      "hfav",
+      { action: "reorder", kind, ids },
+      { method: "POST" }
+    );
+  }
+
+  async function batchRemoveFavorites(kind, ids) {
+    return hapi(
+      "hfav",
+      { action: "batchRemove", kind, ids },
+      { method: "POST" }
+    );
   }
 
   async function removeActor(name) {
@@ -259,5 +285,8 @@ window.HumanityAPI = (function () {
     hasFavorite,
     addActor,
     removeActor,
+    searchActors,
+    reorderFavorites,
+    batchRemoveFavorites,
   };
 })();

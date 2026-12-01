@@ -22,8 +22,15 @@
     favList: document.getElementById("favList"),
     actorList: document.getElementById("actorList"),
     addActorBtn: document.getElementById("addActorBtn"),
-    actorForm: document.getElementById("actorForm"),
-    actorName: document.getElementById("actorName"),
+    favManageBtn: document.getElementById("favManageBtn"),
+    favManageBar: document.getElementById("favManageBar"),
+    favDeleteSelected: document.getElementById("favDeleteSelected"),
+    favManageDone: document.getElementById("favManageDone"),
+    actorModal: document.getElementById("actorModal"),
+    actorModalClose: document.getElementById("actorModalClose"),
+    actorSearchInput: document.getElementById("actorSearchInput"),
+    actorSearchResults: document.getElementById("actorSearchResults"),
+    actorAddTyped: document.getElementById("actorAddTyped"),
     logoutBtn: document.getElementById("logoutBtn"),
     appScroll: document.getElementById("appScroll"),
     favScroll: document.getElementById("favScroll"),
@@ -58,6 +65,11 @@
   let sourceOptions = [];
   const PLAY_STORE_PREFIX = "humanity-play:";
   const SOURCE_STORE_KEY = "humanity-sources";
+  let favManage = false;
+  let favActorsCache = [];
+  let favVideosCache = [];
+  let actorSearchTimer = null;
+  let actorSearchQuery = "";
 
   function readCachedSources() {
     try {
@@ -351,14 +363,29 @@
     }
   }
 
+  function actorAvatarHtml(thumb, name) {
+    if (thumb) {
+      return `<img class="actor-avatar" src="${escapeHtml(thumb)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />`;
+    }
+    const ch = String(name || "?").trim().charAt(0).toUpperCase() || "?";
+    return `<span class="actor-avatar placeholder" aria-hidden="true">${escapeHtml(ch)}</span>`;
+  }
+
   function cardHtml(item, opts) {
     const thumb = item.thumb || "";
     const preview = item.preview || thumb;
     const saved = opts && opts.saved;
+    const manage = opts && opts.manage;
     const channel = item.sourceLabel || item.source || "";
     const duration = item.duration ? String(item.duration) : "";
     const quality = item.quality ? String(item.quality) : "";
-    return `<article class="card" data-id="${escapeHtml(item.id)}">
+    const manageBits = manage
+      ? `<span class="drag-handle" draggable="true" data-drag-handle aria-label="${escapeHtml(
+          window.ht("dragHandle")
+        )}">⋮⋮</span><input type="checkbox" class="fav-check" data-fav-select aria-label="select" />`
+      : "";
+    return `<article class="card${manage ? " fav-manage" : ""}" data-id="${escapeHtml(item.id)}">
+      ${manageBits}
       <button type="button" class="thumb-btn" data-open data-thumb="${escapeHtml(
         thumb
       )}" data-preview="${escapeHtml(preview)}">
@@ -378,9 +405,13 @@
       <div class="card-body">
         <h3 class="title">${escapeHtml(item.title || "")}</h3>
         <div class="card-actions">
-          <button type="button" class="btn ${saved ? "danger" : ""}" data-fav>${
-            saved ? window.ht("unsave") : window.ht("save")
-          }</button>
+          ${
+            manage
+              ? ""
+              : `<button type="button" class="btn ${saved ? "danger" : ""}" data-fav>${
+                  saved ? window.ht("unsave") : window.ht("save")
+                }</button>`
+          }
           <button type="button" class="btn ghost btn-open" data-open-tab title="${escapeHtml(
             window.ht("openWindow")
           )}" aria-label="${escapeHtml(window.ht("openWindow"))}">↗</button>
@@ -452,12 +483,19 @@
     });
   }
 
+  function pageLabelText(pg) {
+    const unit = window.ht("pageUnit");
+    const p = Math.max(1, Number(pg) || 1);
+    const prefix = window.ht("page") + " " + p;
+    return unit ? prefix + " " + unit : prefix;
+  }
+
   function updatePager() {
     if (!els.pager) return;
     const showPager = feedLoaded && (page > 1 || hasMore);
     els.pager.hidden = !showPager;
     if (els.pageLabel) {
-      els.pageLabel.textContent = window.ht("page") + " " + page;
+      els.pageLabel.textContent = pageLabelText(page);
     }
     if (els.pagePrev) els.pagePrev.disabled = page <= 1;
     if (els.pageNext) els.pageNext.disabled = !hasMore;
@@ -513,13 +551,15 @@
 
   async function runSearch(ev, opts) {
     if (ev) ev.preventDefault();
+    const o = opts || {};
+    if (o.q != null && els.q) els.q.value = String(o.q);
     const q = els.q.value.trim();
-    const reset = !opts || opts.reset !== false;
-    const fromUrl = opts && opts.fromUrl;
+    const reset = o.reset !== false;
+    const fromUrl = o.fromUrl;
     if (reset) page = 1;
     lastQuery = q;
     feedLoaded = true;
-    if (!fromUrl) writeRoute(q, page, !!opts && opts.replaceUrl);
+    if (!fromUrl) writeRoute(q, page, !!o.replaceUrl);
     els.status.textContent = "…";
     els.results.innerHTML = '<div class="skel"></div>'.repeat(8);
     updatePager();
@@ -550,9 +590,7 @@
         " " +
         window.ht("results") +
         " · " +
-        window.ht("page") +
-        " " +
-        page +
+        pageLabelText(page) +
         (d.errors ? window.ht("partial") : "");
       els.results.innerHTML = items.map((i) => cardHtml(i)).join("");
       wireCards(els.results, items, "search");
@@ -571,6 +609,7 @@
   function renderActors(actors) {
     if (!els.actorList) return;
     const list = Array.isArray(actors) ? actors : [];
+    favActorsCache = list;
     if (!list.length) {
       els.actorList.innerHTML =
         '<div class="empty actor-empty">' +
@@ -579,53 +618,258 @@
       return;
     }
     els.actorList.innerHTML = list
-      .map(
-        (a) =>
-          `<div class="actor-chip" data-name="${escapeHtml(a.name || "")}">
-            <button type="button" class="actor-name" data-actor-search>${escapeHtml(
-              a.name || ""
-            )}</button>
-            <button type="button" class="actor-remove" data-actor-remove aria-label="${escapeHtml(
+      .map((a) => {
+        const name = a.name || "";
+        const drag = favManage
+          ? `<button type="button" class="drag-handle" draggable="true" data-drag-handle aria-label="${escapeHtml(
+              window.ht("dragHandle")
+            )}">⋮⋮</button><input type="checkbox" class="fav-check" data-fav-select />`
+          : "";
+        const removeBtn = favManage
+          ? ""
+          : `<button type="button" class="actor-remove" data-actor-remove aria-label="${escapeHtml(
               window.ht("unsave")
-            )}">×</button>
-          </div>`
-      )
+            )}">×</button>`;
+        return `<div class="actor-chip${favManage ? " fav-manage" : ""}" data-id="${escapeHtml(
+          a.id || name
+        )}" data-name="${escapeHtml(name)}">
+            ${drag}
+            ${actorAvatarHtml(a.thumb, name)}
+            <button type="button" class="actor-name" data-actor-search>${escapeHtml(name)}</button>
+            ${removeBtn}
+          </div>`;
+      })
       .join("");
-    els.actorList.querySelectorAll("[data-actor-search]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const name =
-          (btn.closest(".actor-chip") &&
-            btn.closest(".actor-chip").getAttribute("data-name")) ||
-          btn.textContent;
-        searchActor(name);
+  if (!favManage) {
+      els.actorList.querySelectorAll("[data-actor-search]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const chip = btn.closest(".actor-chip");
+          const name = (chip && chip.getAttribute("data-name")) || btn.textContent;
+          searchActor(name);
+        });
       });
+      els.actorList.querySelectorAll("[data-actor-remove]").forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const chip = btn.closest(".actor-chip");
+          const name = chip && chip.getAttribute("data-name");
+          if (!name) return;
+          try {
+            await window.HumanityAPI.removeActor(name);
+            await openFavorites();
+          } catch (err) {
+            alert(String(err.message || err));
+            if (err.code === 401) boot();
+          }
+        });
+      });
+    } else {
+      wireReorderList(els.actorList, ".actor-chip", "actors");
+    }
+  }
+
+  function renderFavVideos(items) {
+    favVideosCache = Array.isArray(items) ? items : [];
+    if (!items.length) {
+      els.favList.innerHTML =
+        '<div class="empty">' + escapeHtml(window.ht("noFavorites")) + "</div>";
+      return;
+    }
+    els.favList.innerHTML = items
+      .map((i) => cardHtml(i, { saved: true, manage: favManage }))
+      .join("");
+    wireCards(els.favList, items, "fav");
+    if (favManage) wireReorderList(els.favList, ".card", "videos");
+  }
+
+  function setFavManage(on) {
+    favManage = !!on;
+    if (els.fav) els.fav.classList.toggle("fav-managing", favManage);
+    if (els.favManageBar) els.favManageBar.hidden = !favManage;
+    if (els.favManageBtn) els.favManageBtn.classList.toggle("is-on", favManage);
+    renderActors(favActorsCache);
+    renderFavVideos(favVideosCache);
+  }
+
+  function selectedFavNodes(root, sel) {
+    return [...root.querySelectorAll(sel)].filter((el) => {
+      const cb = el.querySelector("[data-fav-select]");
+      return cb && cb.checked;
     });
-    els.actorList.querySelectorAll("[data-actor-remove]").forEach((btn) => {
-      btn.addEventListener("click", async (e) => {
+  }
+
+  function wireReorderList(root, itemSel, kind) {
+    if (!root) return;
+    let dragEl = null;
+    root.querySelectorAll(itemSel).forEach((el) => {
+      const handle = el.querySelector("[data-drag-handle]");
+      if (handle) {
+        if (!handle.dataset.dragWired) {
+          handle.dataset.dragWired = "1";
+          handle.addEventListener("dragstart", (e) => {
+            dragEl = el;
+            el.classList.add("is-dragging");
+            e.dataTransfer.effectAllowed = "move";
+            try {
+              e.dataTransfer.setData(
+                "text/plain",
+                el.getAttribute("data-id") || el.getAttribute("data-name") || ""
+              );
+            } catch (_) {}
+          });
+          handle.addEventListener("dragend", () => {
+            el.classList.remove("is-dragging");
+            dragEl = null;
+          });
+        }
+      }
+      if (el.dataset.dropWired) return;
+      el.dataset.dropWired = "1";
+      el.addEventListener("dragover", (e) => {
+        if (!dragEl || dragEl === el) return;
         e.preventDefault();
-        e.stopPropagation();
-        const chip = btn.closest(".actor-chip");
-        const name = chip && chip.getAttribute("data-name");
-        if (!name) return;
+      });
+      el.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        if (!dragEl || dragEl === el) return;
+        const nodes = [...root.querySelectorAll(itemSel)];
+        const from = nodes.indexOf(dragEl);
+        const to = nodes.indexOf(el);
+        if (from < 0 || to < 0) return;
+        if (from < to) el.after(dragEl);
+        else el.before(dragEl);
+        const ids = [...root.querySelectorAll(itemSel)]
+          .map((n) =>
+            kind === "actors"
+              ? n.getAttribute("data-name")
+              : n.getAttribute("data-id")
+          )
+          .filter(Boolean);
         try {
-          await window.HumanityAPI.removeActor(name);
-          chip.remove();
-          if (!els.actorList.querySelector(".actor-chip")) {
-            renderActors([]);
+          await window.HumanityAPI.reorderFavorites(kind, ids);
+          if (kind === "actors") {
+            const map = Object.fromEntries(
+              favActorsCache.map((a) => [a.id || a.name, a])
+            );
+            favActorsCache = ids.map((id) => map[id] || map[actorSk(id)]).filter(Boolean);
+          } else {
+            const map = Object.fromEntries(favVideosCache.map((v) => [v.id, v]));
+            favVideosCache = ids.map((id) => map[id]).filter(Boolean);
           }
         } catch (err) {
           alert(String(err.message || err));
           if (err.code === 401) boot();
+          await openFavorites();
         }
       });
     });
+  }
+
+  function actorSk(name) {
+    return String(name || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function closeActorModal() {
+    if (!els.actorModal) return;
+    els.actorModal.hidden = true;
+    els.actorModal.setAttribute("aria-hidden", "true");
+    if (els.actorSearchInput) els.actorSearchInput.value = "";
+    if (els.actorSearchResults) els.actorSearchResults.innerHTML = "";
+    if (els.actorAddTyped) els.actorAddTyped.hidden = true;
+    actorSearchQuery = "";
+    if (actorSearchTimer) {
+      clearTimeout(actorSearchTimer);
+      actorSearchTimer = null;
+    }
+  }
+
+  function openActorModal() {
+    if (!els.actorModal) return;
+    els.actorModal.hidden = false;
+    els.actorModal.setAttribute("aria-hidden", "false");
+    if (els.actorSearchInput) {
+      els.actorSearchInput.value = "";
+      els.actorSearchInput.focus();
+    }
+    if (els.actorSearchResults) els.actorSearchResults.innerHTML = "";
+    if (els.actorAddTyped) els.actorAddTyped.hidden = true;
+    actorSearchQuery = "";
+  }
+
+  async function runActorSearch(q) {
+    const query = String(q || "").trim();
+    actorSearchQuery = query;
+    if (!els.actorSearchResults) return;
+    if (!query) {
+      els.actorSearchResults.innerHTML = "";
+      if (els.actorAddTyped) els.actorAddTyped.hidden = true;
+      return;
+    }
+    els.actorSearchResults.innerHTML = '<div class="empty tiny">…</div>';
+    try {
+      const d = await window.HumanityAPI.searchActors(query);
+      if (query !== actorSearchQuery) return;
+      const hits = (d && d.actors) || [];
+      if (!hits.length) {
+        els.actorSearchResults.innerHTML =
+          '<div class="empty tiny">—</div>';
+      } else {
+        els.actorSearchResults.innerHTML = hits
+          .map(
+            (h) =>
+              `<button type="button" class="actor-search-hit" data-name="${escapeHtml(
+                h.name || ""
+              )}" data-thumb="${escapeHtml(h.thumb || "")}">
+              ${actorAvatarHtml(h.thumb, h.name)}
+              <span>${escapeHtml(h.name || "")}</span>
+            </button>`
+          )
+          .join("");
+        els.actorSearchResults.querySelectorAll(".actor-search-hit").forEach((btn) => {
+          btn.addEventListener("click", () => pickActorFromSearch(btn));
+        });
+      }
+      if (els.actorAddTyped) {
+        els.actorAddTyped.hidden = false;
+        els.actorAddTyped.textContent =
+          window.ht("addAsTyped") + ': "' + query + '"';
+      }
+    } catch (err) {
+      if (query !== actorSearchQuery) return;
+      els.actorSearchResults.innerHTML =
+        '<div class="empty tiny">' + escapeHtml(err.message || err) + "</div>";
+      if (els.actorAddTyped) {
+        els.actorAddTyped.hidden = false;
+        els.actorAddTyped.textContent =
+          window.ht("addAsTyped") + ': "' + query + '"';
+      }
+      if (err.code === 401) boot();
+    }
+  }
+
+  async function pickActorFromSearch(node) {
+    const name = (node && node.getAttribute("data-name")) || "";
+    const thumb = (node && node.getAttribute("data-thumb")) || "";
+    if (!name) return;
+    try {
+      await window.HumanityAPI.addActor(name, thumb || undefined);
+      closeActorModal();
+      await openFavorites();
+    } catch (err) {
+      alert(String(err.message || err));
+      if (err.code === 401) boot();
+    }
   }
 
   function searchActor(name) {
     const q = String(name || "").trim();
     if (!q) return;
     show("app");
-    if (els.actorForm) els.actorForm.hidden = true;
+    closeActorModal();
     els.q.value = q;
     page = 1;
     runSearch(null, { reset: true });
@@ -633,8 +877,7 @@
 
   async function openFavorites() {
     show("fav");
-    if (els.actorForm) els.actorForm.hidden = true;
-    if (els.actorName) els.actorName.value = "";
+    closeActorModal();
     if (els.actorList) {
       els.actorList.innerHTML = '<div class="skel actor-skel"></div>';
     }
@@ -644,15 +887,7 @@
       const items = (d && d.items) || [];
       const actors = (d && d.actors) || [];
       renderActors(actors);
-      if (!items.length) {
-        els.favList.innerHTML =
-          '<div class="empty">' + escapeHtml(window.ht("noFavorites")) + "</div>";
-        return;
-      }
-      els.favList.innerHTML = items
-        .map((i) => cardHtml(i, { saved: true }))
-        .join("");
-      wireCards(els.favList, items, "fav");
+      renderFavVideos(items);
     } catch (err) {
       if (els.actorList) {
         els.actorList.innerHTML =
@@ -684,6 +919,15 @@
       "touchmove",
       (e) => {
         if (!pulling || refreshing) return;
+        const target = e.target;
+        if (
+          target &&
+          (target.id === "q" ||
+            (target.closest &&
+              (target.closest("#q") || target.closest(".search-bar input"))))
+        ) {
+          return;
+        }
         const dy = e.touches[0].clientY - startY;
         if (dy > 12 && pane.scrollTop <= 0) {
           indicator.hidden = false;
@@ -806,9 +1050,9 @@
       show("app");
       const route = readRoute();
       await loadSources(route.source);
-      els.q.value = route.q || "";
       page = route.page || 1;
       await runSearch(null, {
+        q: route.q || "",
         reset: false,
         fromUrl: true,
         replaceUrl: true,
@@ -841,9 +1085,9 @@
           return;
         }
       }
-      els.q.value = route.q || "";
       page = route.page || 1;
       await runSearch(null, {
+        q: route.q || "",
         reset: false,
         fromUrl: true,
         replaceUrl: true,
@@ -931,31 +1175,76 @@
   if (els.themeBtn) els.themeBtn.addEventListener("click", toggleTheme);
   if (els.loginThemeBtn) els.loginThemeBtn.addEventListener("click", toggleTheme);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closePlayModal();
+    if (e.key === "Escape") {
+      if (els.actorModal && !els.actorModal.hidden) closeActorModal();
+      else closePlayModal();
+    }
   });
   window.addEventListener("message", (e) => {
     const data = e && e.data;
     if (data && data.type === "humanity-play-close") closePlayModal();
   });
 
-  if (els.addActorBtn && els.actorForm) {
-    els.addActorBtn.addEventListener("click", () => {
-      const open = els.actorForm.hidden;
-      els.actorForm.hidden = !open;
-      if (open && els.actorName) {
-        els.actorName.focus();
-      }
+  if (els.addActorBtn) {
+    els.addActorBtn.addEventListener("click", openActorModal);
+  }
+  if (els.actorModalClose) {
+    els.actorModalClose.addEventListener("click", closeActorModal);
+  }
+  if (els.actorModal) {
+    els.actorModal.addEventListener("click", (e) => {
+      if (e.target === els.actorModal) closeActorModal();
     });
   }
-  if (els.actorForm) {
-    els.actorForm.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const name = els.actorName ? els.actorName.value.trim() : "";
+  if (els.actorSearchInput) {
+    els.actorSearchInput.addEventListener("input", () => {
+      const q = els.actorSearchInput.value.trim();
+      if (actorSearchTimer) clearTimeout(actorSearchTimer);
+      actorSearchTimer = setTimeout(() => runActorSearch(q), 300);
+    });
+  }
+  if (els.actorAddTyped) {
+    els.actorAddTyped.addEventListener("click", async () => {
+      const name = els.actorSearchInput
+        ? els.actorSearchInput.value.trim()
+        : actorSearchQuery;
       if (!name) return;
       try {
         await window.HumanityAPI.addActor(name);
-        if (els.actorName) els.actorName.value = "";
-        els.actorForm.hidden = true;
+        closeActorModal();
+        await openFavorites();
+      } catch (err) {
+        alert(String(err.message || err));
+        if (err.code === 401) boot();
+      }
+    });
+  }
+  if (els.favManageBtn) {
+    els.favManageBtn.addEventListener("click", () => {
+      setFavManage(!favManage);
+    });
+  }
+  if (els.favManageDone) {
+    els.favManageDone.addEventListener("click", () => setFavManage(false));
+  }
+  if (els.favDeleteSelected) {
+    els.favDeleteSelected.addEventListener("click", async () => {
+      const actorNodes = selectedFavNodes(els.actorList, ".actor-chip");
+      const videoNodes = selectedFavNodes(els.favList, ".card");
+      const actorNames = actorNodes
+        .map((n) => n.getAttribute("data-name"))
+        .filter(Boolean);
+      const videoIds = videoNodes
+        .map((n) => n.getAttribute("data-id"))
+        .filter(Boolean);
+      if (!actorNames.length && !videoIds.length) return;
+      try {
+        if (actorNames.length) {
+          await window.HumanityAPI.batchRemoveFavorites("actors", actorNames);
+        }
+        if (videoIds.length) {
+          await window.HumanityAPI.batchRemoveFavorites("videos", videoIds);
+        }
         await openFavorites();
       } catch (err) {
         alert(String(err.message || err));
@@ -984,15 +1273,27 @@
     if (!window.HumanityAPI.getToken()) return;
     const route = readRoute();
     if (route.source && sourceCtl) sourceCtl.setValue(route.source);
-    els.q.value = route.q || "";
     page = route.page || 1;
-    runSearch(null, { reset: false, fromUrl: true });
+    runSearch(null, { q: route.q || "", reset: false, fromUrl: true });
   });
 
-  els.q.addEventListener("focus", () => {
-    els.q.setAttribute("readonly", "readonly");
-    requestAnimationFrame(() => els.q.removeAttribute("readonly"));
-  });
+  // 勿在 focus 时切换 readonly：部分 iOS / 横屏 WebView 会因此不弹键盘
+  // 触摸结束后确保聚焦，帮助唤起系统键盘
+  if (els.q) {
+    els.q.addEventListener(
+      "touchend",
+      () => {
+        if (document.activeElement !== els.q) {
+          try {
+            els.q.focus({ preventScroll: true });
+          } catch (_) {
+            els.q.focus();
+          }
+        }
+      },
+      { passive: true }
+    );
+  }
 
   wirePullToRefresh(els.appScroll, els.ptrApp, async () => {
     if (feedLoaded) await runSearch(null, { reset: false, replaceUrl: true });

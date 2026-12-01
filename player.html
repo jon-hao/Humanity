@@ -53,13 +53,19 @@
         background: #000;
         overflow: hidden;
       }
-      /* 画面 + 按钮同一层；依赖系统横屏，不再 CSS 假旋转 */
+      /* 画面 + 按钮同一层；竖屏时 JS 旋转铺满 */
       .stage-wrap {
         position: absolute;
         inset: 0;
         width: 100%;
         height: 100%;
         background: #000;
+      }
+      .player-root.is-forced-land .stage-wrap {
+        right: auto;
+        bottom: auto;
+        transform: rotate(90deg);
+        transform-origin: center center;
       }
       .stage {
         position: absolute;
@@ -135,30 +141,28 @@
           left: max(16px, var(--sa-left, 0px));
         }
       }
+      /*
+        rotate(90deg) CW 后（CSS 坐标 → 横屏画面）：
+        left→画面左=物理顶刘海 / right→画面右=物理底 /
+        bottom→画面上 / top→画面下
+      */
+      .player-root.is-forced-land .stage {
+        left: var(--phone-top-pad);
+      }
+      .player-root.is-forced-land .play-chrome {
+        top: max(12px, var(--sa-right, 0px));
+        right: max(16px, var(--sa-bottom, 0px));
+        bottom: max(12px, var(--sa-left, 0px));
+        left: var(--phone-top-pad);
+      }
+      .player-root.is-forced-land .gate {
+        padding-top: max(24px, calc(var(--sa-right, 0px) + 8px));
+        padding-right: max(24px, calc(var(--sa-bottom, 0px) + 8px));
+        padding-bottom: max(24px, calc(var(--sa-left, 0px) + 8px));
+        padding-left: var(--phone-top-pad);
+      }
       .play-chrome[hidden] {
         display: none !important;
-      }
-      .rotate-hint {
-        position: absolute;
-        inset: 0;
-        z-index: 8;
-        display: grid;
-        place-content: center;
-        justify-items: center;
-        gap: 10px;
-        padding: 24px;
-        background: rgba(0, 0, 0, 0.72);
-        text-align: center;
-        pointer-events: auto;
-        cursor: pointer;
-      }
-      .rotate-hint[hidden] {
-        display: none !important;
-      }
-      .rotate-hint p {
-        margin: 0;
-        color: #e8eef8;
-        font-size: 0.95rem;
       }
       .chrome-btn {
         pointer-events: auto;
@@ -216,6 +220,10 @@
         pointer-events: auto;
         padding: max(12px, var(--sa-top, 0px)) max(12px, var(--sa-right, 0px))
           max(12px, var(--sa-bottom, 0px)) max(12px, var(--sa-left, 0px));
+      }
+      .player-root.is-forced-land .related-sheet {
+        padding: max(12px, var(--sa-right, 0px)) max(16px, var(--sa-bottom, 0px))
+          max(12px, var(--sa-left, 0px)) var(--phone-top-pad);
       }
       .related-sheet[hidden] {
         display: none !important;
@@ -380,9 +388,9 @@
       }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-    <script src="./js/config.js?v=42"></script>
-    <script src="./js/api.js?v=42"></script>
-    <script src="./js/preview.js?v=42"></script>
+    <script src="./js/config.js?v=41"></script>
+    <script src="./js/api.js?v=41"></script>
+    <script src="./js/preview.js?v=41"></script>
   </head>
   <body>
     <div class="player-root">
@@ -413,9 +421,6 @@
             <button type="button" class="chrome-btn" id="relatedClose" aria-label="Close">×</button>
           </div>
           <div class="related-body" id="relatedBody"></div>
-        </div>
-        <div class="rotate-hint" id="rotateHint" hidden>
-          <p data-rotate-hint>请将手机横过来观看</p>
         </div>
       </div>
     </div>
@@ -492,128 +497,50 @@
           } catch (_) {}
         }
 
-        let orientLocked = false;
-        const rotateHint = document.getElementById("rotateHint");
-
-        function isCompactMobile() {
-          const short = Math.min(window.innerWidth || 0, window.innerHeight || 0);
-          return short > 0 && short <= 900;
-        }
-
-        function isLandscapeNow() {
-          try {
-            const type =
-              (screen.orientation && screen.orientation.type) ||
-              (screen.mozOrientation || screen.msOrientation) ||
-              "";
-            if (/landscape/i.test(String(type))) return true;
-          } catch (_) {}
-          try {
-            if (window.matchMedia("(orientation: landscape)").matches) return true;
-          } catch (_) {}
-          return (window.innerWidth || 0) > (window.innerHeight || 0);
-        }
-
-        async function lockNativeLandscape() {
-          if (!isCompactMobile()) return false;
-          const root = document.querySelector(".player-root") || document.documentElement;
-          try {
-            if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-              if (root.requestFullscreen) {
-                await root.requestFullscreen({ navigationUI: "hide" });
-              } else if (root.webkitRequestFullscreen) {
-                root.webkitRequestFullscreen();
-              }
-            }
-          } catch (_) {}
-          try {
-            const orient = screen.orientation;
-            if (orient && typeof orient.lock === "function") {
-              await orient.lock("landscape");
-              orientLocked = true;
-              return true;
-            }
-          } catch (_) {}
-          // 嵌在父页 iframe：请父页再锁一次（部分浏览器只允许顶层锁）
-          if (inFrame) {
-            try {
-              window.parent.postMessage(
-                { type: "humanity-play-lock-landscape" },
-                "*"
-              );
-            } catch (_) {}
-          }
-          return false;
-        }
-
-        async function unlockNativeLandscape() {
-          try {
-            if (screen.orientation && typeof screen.orientation.unlock === "function") {
-              screen.orientation.unlock();
-            }
-          } catch (_) {}
-          orientLocked = false;
-          try {
-            if (document.fullscreenElement && document.exitFullscreen) {
-              await document.exitFullscreen();
-            } else if (
-              document.webkitFullscreenElement &&
-              document.webkitExitFullscreen
-            ) {
-              document.webkitExitFullscreen();
-            }
-          } catch (_) {}
-        }
-
-        function syncRotateHint() {
-          if (!rotateHint) return;
-          const need =
-            isCompactMobile() && !isLandscapeNow() && !orientLocked;
-          rotateHint.hidden = !need;
-        }
-
-        function syncPlayerLayout() {
+        function syncForcedLandscapeSize() {
           const wrap = document.getElementById("stageWrap");
           const root = document.querySelector(".player-root");
-          if (wrap) wrap.style.cssText = "";
-          if (root) root.classList.remove("is-forced-land");
-          syncRotateHint();
-        }
-
-        function enterIosVideoFullscreen(video) {
-          if (!video) return;
-          const tryEnter = function () {
-            try {
-              if (typeof video.webkitEnterFullscreen === "function") {
-                video.webkitEnterFullscreen();
-                return true;
-              }
-            } catch (_) {}
-            try {
-              if (video.requestFullscreen) {
-                video.requestFullscreen();
-                return true;
-              }
-            } catch (_) {}
-            return false;
-          };
-          // iOS 无 orientation.lock：进系统视频全屏才会真正横屏
-          video.addEventListener(
-            "loadedmetadata",
-            function onMeta() {
-              video.removeEventListener("loadedmetadata", onMeta);
-              setTimeout(tryEnter, 60);
-            },
-            { once: true }
+          if (!wrap || !root) return;
+          // v32：取多种视口量里的最大值，避免 iOS iframe/地址栏让一边偏短 → 右侧黑边
+          const vw = Math.ceil(
+            Math.max(
+              root.clientWidth,
+              root.offsetWidth,
+              window.innerWidth || 0,
+              document.documentElement.clientWidth || 0,
+              (window.visualViewport && window.visualViewport.width) || 0
+            )
           );
-          video.addEventListener(
-            "playing",
-            function onPlay() {
-              video.removeEventListener("playing", onPlay);
-              setTimeout(tryEnter, 60);
-            },
-            { once: true }
+          const vh = Math.ceil(
+            Math.max(
+              root.clientHeight,
+              root.offsetHeight,
+              window.innerHeight || 0,
+              document.documentElement.clientHeight || 0,
+              (window.visualViewport && window.visualViewport.height) || 0
+            )
           );
+          const forced = vw > 0 && vh > 0 && vh > vw && Math.min(vw, vh) <= 900;
+          if (!forced) {
+            root.classList.remove("is-forced-land");
+            wrap.style.cssText = "";
+            return;
+          }
+          // 居中旋转；多加 2px 吃掉亚像素缝
+          const rw = vh + 2;
+          const rh = vw + 2;
+          root.classList.add("is-forced-land");
+          wrap.style.cssText =
+            "position:absolute;right:auto;bottom:auto;margin:0;" +
+            "width:" +
+            rw +
+            "px;height:" +
+            rh +
+            "px;left:" +
+            (vw - rw) / 2 +
+            "px;top:" +
+            (vh - rh) / 2 +
+            "px;transform:rotate(90deg);transform-origin:center center;background:#000;";
         }
 
         function showChrome(on) {
@@ -741,8 +668,7 @@
           const page = missavPlayerUrl(explicit);
           showChrome(true);
           clearMedia();
-          syncPlayerLayout();
-          lockNativeLandscape().then(syncRotateHint);
+          syncForcedLandscapeSize();
           const gate = document.createElement("div");
           gate.className = "gate";
           gate.innerHTML =
@@ -791,8 +717,7 @@
           }
           clearMedia();
           showChrome(true);
-          syncPlayerLayout();
-          lockNativeLandscape().then(syncRotateHint);
+          syncForcedLandscapeSize();
           const video = document.createElement("video");
           video.controls = true;
           video.autoplay = true;
@@ -800,7 +725,6 @@
           video.setAttribute("playsinline", "");
           video.setAttribute("webkit-playsinline", "");
           if (poster) video.poster = poster;
-          enterIosVideoFullscreen(video);
           let fellBack = false;
           const onFail = function () {
             if (fellBack) return;
@@ -866,13 +790,12 @@
           }
           clearMedia();
           showChrome(true);
-          syncPlayerLayout();
-          lockNativeLandscape().then(syncRotateHint);
+          syncForcedLandscapeSize();
           const sourceSite = !!(opts && opts.sourceSite);
           const iframe = document.createElement("iframe");
           iframe.src = src;
           iframe.allow =
-            "autoplay; fullscreen; picture-in-picture; encrypted-media; orientation-lock";
+            "autoplay; fullscreen; picture-in-picture; encrypted-media";
           iframe.allowFullscreen = true;
           // 源站播放器需要正常 referrer / 完整脚本环境
           iframe.referrerPolicy = sourceSite
@@ -994,7 +917,6 @@
         }
 
         function closePlayer() {
-          unlockNativeLandscape();
           if (inFrame) {
             try {
               window.parent.postMessage(
@@ -1345,30 +1267,15 @@
         document.title = title + " · Humanity";
         applySafeAreaFromParent();
         function layoutSoon() {
-          syncPlayerLayout();
-          requestAnimationFrame(syncPlayerLayout);
+          syncForcedLandscapeSize();
+          requestAnimationFrame(syncForcedLandscapeSize);
         }
-        if (rotateHint) {
-          rotateHint.addEventListener("click", function () {
-            lockNativeLandscape().then(function (ok) {
-              syncRotateHint();
-              if (ok) return;
-              const video = stage && stage.querySelector("video");
-              if (video) enterIosVideoFullscreen(video);
-            });
-          });
-        }
-        lockNativeLandscape().finally(layoutSoon);
+        layoutSoon();
         window.addEventListener("resize", layoutSoon);
         window.addEventListener("orientationchange", function () {
           setTimeout(layoutSoon, 50);
           setTimeout(layoutSoon, 300);
         });
-        try {
-          if (screen.orientation && screen.orientation.addEventListener) {
-            screen.orientation.addEventListener("change", layoutSoon);
-          }
-        } catch (_) {}
         if (window.visualViewport) {
           window.visualViewport.addEventListener("resize", layoutSoon);
         }

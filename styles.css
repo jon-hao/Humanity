@@ -32,6 +32,22 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+body * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default !important;
+}
+
 /* 必须压过 .login-view { display:grid } 等，否则 hidden 失效导致登录/主页叠在一起 */
 [hidden],
 .view[hidden] {
@@ -387,10 +403,49 @@ select {
   width: 100%;
 }
 
+.search-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
 .search-bar input {
   flex: 1;
   min-width: 0;
+  width: 100%;
   font-size: 16px; /* iOS：小于 16px 易触发缩放并干扰键盘 */
+  padding-right: 36px;
+}
+
+.search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.search-clear:hover {
+  color: var(--ink);
+  background: var(--line);
+}
+
+.search-clear[hidden] {
+  display: none !important;
 }
 
 @media (min-width: 720px) {

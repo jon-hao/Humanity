@@ -329,7 +329,7 @@
     stashPlay(item);
     const sa = captureSafeArea() || { top: 54, right: 16, bottom: 28, left: 16 };
     const u = new URL("player.html", location.href);
-    u.searchParams.set("v", "37");
+    u.searchParams.set("v", "42");
     u.searchParams.set(
       "sa",
       [sa.top, sa.right, sa.bottom, sa.left]
@@ -341,7 +341,55 @@
     return u.href;
   }
 
-  function openPlayModal(item) {
+  function isCompactMobile() {
+    const short = Math.min(window.innerWidth || 0, window.innerHeight || 0);
+    return short > 0 && short <= 900;
+  }
+
+  async function lockPlayLandscape() {
+    if (!isCompactMobile()) return false;
+    const target = els.playModal || document.documentElement;
+    try {
+      if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+        if (target.requestFullscreen) {
+          await target.requestFullscreen({ navigationUI: "hide" });
+        } else if (target.webkitRequestFullscreen) {
+          target.webkitRequestFullscreen();
+        }
+      }
+    } catch (_) {}
+    try {
+      const orient = screen.orientation;
+      if (orient && typeof orient.lock === "function") {
+        await orient.lock("landscape");
+        document.documentElement.dataset.playOrient = "locked";
+        return true;
+      }
+    } catch (_) {}
+    document.documentElement.dataset.playOrient = "pending";
+    return false;
+  }
+
+  async function unlockPlayLandscape() {
+    try {
+      if (screen.orientation && typeof screen.orientation.unlock === "function") {
+        screen.orientation.unlock();
+      }
+    } catch (_) {}
+    delete document.documentElement.dataset.playOrient;
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else if (
+        document.webkitFullscreenElement &&
+        document.webkitExitFullscreen
+      ) {
+        document.webkitExitFullscreen();
+      }
+    } catch (_) {}
+  }
+
+  async function openPlayModal(item) {
     if (!els.playModal || !els.playFrame) {
       window.open(playerUrl(item), "_blank", "noopener");
       return;
@@ -352,10 +400,13 @@
     els.playModal.classList.add("is-open");
     els.playModal.setAttribute("aria-hidden", "false");
     document.body.classList.add("play-open");
+    // 用户点击进播放：在手势栈内请求系统横屏（Android 等有效；iOS 无 lock API）
+    await lockPlayLandscape();
   }
 
   function closePlayModal() {
     if (!els.playModal) return;
+    unlockPlayLandscape();
     els.playModal.classList.remove("is-open");
     els.playModal.hidden = true;
     els.playModal.setAttribute("aria-hidden", "true");
@@ -1359,7 +1410,9 @@
   });
   window.addEventListener("message", (e) => {
     const data = e && e.data;
-    if (data && data.type === "humanity-play-close") closePlayModal();
+    if (!data || !data.type) return;
+    if (data.type === "humanity-play-close") closePlayModal();
+    if (data.type === "humanity-play-lock-landscape") lockPlayLandscape();
   });
 
   if (els.addActorBtn) {

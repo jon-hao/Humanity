@@ -386,7 +386,7 @@
     const duration = item.duration ? String(item.duration) : "";
     const quality = item.quality ? String(item.quality) : "";
     const manageBits = manage
-      ? `<span class="drag-handle" draggable="true" data-drag-handle aria-label="${escapeHtml(
+      ? `<span class="drag-handle" data-drag-handle aria-label="${escapeHtml(
           window.ht("dragHandle")
         )}">⋮⋮</span><input type="checkbox" class="fav-check" data-fav-select aria-label="select" />`
       : "";
@@ -628,7 +628,7 @@
       .map((a) => {
         const name = a.name || "";
         const drag = favManage
-          ? `<button type="button" class="drag-handle" draggable="true" data-drag-handle aria-label="${escapeHtml(
+          ? `<button type="button" class="drag-handle" data-drag-handle aria-label="${escapeHtml(
               window.ht("dragHandle")
             )}">⋮⋮</button><input type="checkbox" class="fav-check" data-fav-select />`
           : "";
@@ -713,66 +713,202 @@
   function wireReorderList(root, itemSel, kind) {
     if (!root) return;
     let dragEl = null;
-    root.querySelectorAll(itemSel).forEach((el) => {
-      const handle = el.querySelector("[data-drag-handle]");
-      if (handle) {
-        if (!handle.dataset.dragWired) {
-          handle.dataset.dragWired = "1";
-          handle.addEventListener("dragstart", (e) => {
-            dragEl = el;
-            el.classList.add("is-dragging");
-            e.dataTransfer.effectAllowed = "move";
-            try {
-              e.dataTransfer.setData(
-                "text/plain",
-                el.getAttribute("data-id") || el.getAttribute("data-name") || ""
-              );
-            } catch (_) {}
-          });
-          handle.addEventListener("dragend", () => {
-            el.classList.remove("is-dragging");
-            dragEl = null;
-          });
+    let placeholder = null;
+    let offsetX = 0;
+    let offsetY = 0;
+    let pointerId = null;
+    let saving = false;
+
+    function itemKey(node) {
+      return kind === "actors"
+        ? node.getAttribute("data-name")
+        : node.getAttribute("data-id");
+    }
+
+    function clearDragStyles(el) {
+      if (!el) return;
+      el.classList.remove("is-dragging");
+      el.style.position = "";
+      el.style.left = "";
+      el.style.top = "";
+      el.style.width = "";
+      el.style.height = "";
+      el.style.zIndex = "";
+      el.style.transform = "";
+      el.style.margin = "";
+      el.style.pointerEvents = "";
+    }
+
+    function movePlaceholder(clientX, clientY) {
+      if (!placeholder) return;
+      const others = [...root.querySelectorAll(itemSel)].filter(
+        (c) => c !== dragEl && c !== placeholder
+      );
+      let over = null;
+      for (const c of others) {
+        const r = c.getBoundingClientRect();
+        if (
+          clientX >= r.left &&
+          clientX <= r.right &&
+          clientY >= r.top &&
+          clientY <= r.bottom
+        ) {
+          over = c;
+          break;
         }
       }
-      if (el.dataset.dropWired) return;
-      el.dataset.dropWired = "1";
-      el.addEventListener("dragover", (e) => {
-        if (!dragEl || dragEl === el) return;
-        e.preventDefault();
-      });
-      el.addEventListener("drop", async (e) => {
-        e.preventDefault();
-        if (!dragEl || dragEl === el) return;
-        const nodes = [...root.querySelectorAll(itemSel)];
-        const from = nodes.indexOf(dragEl);
-        const to = nodes.indexOf(el);
-        if (from < 0 || to < 0) return;
-        if (from < to) el.after(dragEl);
-        else el.before(dragEl);
-        const ids = [...root.querySelectorAll(itemSel)]
-          .map((n) =>
-            kind === "actors"
-              ? n.getAttribute("data-name")
-              : n.getAttribute("data-id")
-          )
-          .filter(Boolean);
-        try {
-          await window.HumanityAPI.reorderFavorites(kind, ids);
-          if (kind === "actors") {
-            const map = Object.fromEntries(
-              favActorsCache.map((a) => [a.id || a.name, a])
-            );
-            favActorsCache = ids.map((id) => map[id] || map[actorSk(id)]).filter(Boolean);
-          } else {
-            const map = Object.fromEntries(favVideosCache.map((v) => [v.id, v]));
-            favVideosCache = ids.map((id) => map[id]).filter(Boolean);
-          }
-        } catch (err) {
-          alert(String(err.message || err));
-          if (err.code === 401) boot();
-          await openFavorites();
+      if (!over) return;
+
+      const r = over.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const bandX = Math.max(12, r.width * 0.2);
+      const bandY = Math.max(12, r.height * 0.2);
+
+      let side = null;
+      if (clientX < cx - bandX) side = "before";
+      else if (clientX > cx + bandX) side = "after";
+      else if (clientY < cy - bandY) side = "before";
+      else if (clientY > cy + bandY) side = "after";
+      else return;
+
+      if (side === "before") {
+        if (placeholder.nextElementSibling !== over) {
+          root.insertBefore(placeholder, over);
         }
+      } else if (over.nextElementSibling !== placeholder) {
+        if (over.nextElementSibling) {
+          root.insertBefore(placeholder, over.nextElementSibling);
+        } else {
+          root.appendChild(placeholder);
+        }
+      }
+    }
+
+    async function persistOrder() {
+      const ids = [...root.querySelectorAll(itemSel)]
+        .filter((n) => n !== placeholder)
+        .map(itemKey)
+        .filter(Boolean);
+      if (!ids.length || saving) return;
+      saving = true;
+      try {
+        await window.HumanityAPI.reorderFavorites(kind, ids);
+        if (kind === "actors") {
+          const map = Object.fromEntries(
+            favActorsCache.map((a) => [a.id || a.name, a])
+          );
+          favActorsCache = ids
+            .map((id) => map[id] || map[actorSk(id)])
+            .filter(Boolean);
+        } else {
+          const map = Object.fromEntries(favVideosCache.map((v) => [v.id, v]));
+          favVideosCache = ids.map((id) => map[id]).filter(Boolean);
+        }
+      } catch (err) {
+        alert(String(err.message || err));
+        if (err.code === 401) boot();
+        await openFavorites();
+      } finally {
+        saving = false;
+      }
+    }
+
+    function commitDrag() {
+      if (!dragEl) return;
+      if (placeholder) {
+        root.insertBefore(dragEl, placeholder);
+        placeholder.remove();
+        placeholder = null;
+      }
+      clearDragStyles(dragEl);
+      dragEl = null;
+      pointerId = null;
+      persistOrder();
+    }
+
+    function cancelDrag() {
+      if (!dragEl) return;
+      if (placeholder) {
+        root.insertBefore(dragEl, placeholder);
+        placeholder.remove();
+        placeholder = null;
+      }
+      clearDragStyles(dragEl);
+      dragEl = null;
+      pointerId = null;
+    }
+
+    root.querySelectorAll(itemSel).forEach((el) => {
+      const handle = el.querySelector("[data-drag-handle]");
+      if (!handle || handle.dataset.dragWired) return;
+      handle.dataset.dragWired = "1";
+      handle.setAttribute("draggable", "false");
+
+      handle.addEventListener(
+        "touchstart",
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        },
+        { passive: false }
+      );
+
+      handle.addEventListener("pointerdown", (e) => {
+        if (!favManage || dragEl) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = el.getBoundingClientRect();
+        offsetX = e.clientX - rect.left;
+        offsetY = e.clientY - rect.top;
+        pointerId = e.pointerId;
+        dragEl = el;
+
+        placeholder = el.cloneNode(true);
+        placeholder.classList.add("is-drag-placeholder");
+        placeholder.removeAttribute("data-id");
+        placeholder.removeAttribute("data-name");
+        placeholder.style.height = rect.height + "px";
+        placeholder.style.width = rect.width + "px";
+        root.insertBefore(placeholder, el);
+
+        el.classList.add("is-dragging");
+        el.style.position = "fixed";
+        el.style.left = rect.left + "px";
+        el.style.top = rect.top + "px";
+        el.style.width = rect.width + "px";
+        el.style.height = rect.height + "px";
+        el.style.zIndex = "80";
+        el.style.margin = "0";
+        el.style.transform = "scale(1.03)";
+        el.style.pointerEvents = "none";
+        document.body.appendChild(el);
+
+        try {
+          handle.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      });
+
+      handle.addEventListener("pointermove", (e) => {
+        if (!dragEl || pointerId !== e.pointerId) return;
+        e.preventDefault();
+        dragEl.style.left = e.clientX - offsetX + "px";
+        dragEl.style.top = e.clientY - offsetY + "px";
+        movePlaceholder(e.clientX, e.clientY);
+      });
+
+      handle.addEventListener("pointerup", (e) => {
+        if (!dragEl || (pointerId != null && e.pointerId !== pointerId)) return;
+        try {
+          if (handle.hasPointerCapture && handle.hasPointerCapture(e.pointerId)) {
+            handle.releasePointerCapture(e.pointerId);
+          }
+        } catch (_) {}
+        commitDrag();
+      });
+
+      handle.addEventListener("pointercancel", () => {
+        cancelDrag();
       });
     });
   }

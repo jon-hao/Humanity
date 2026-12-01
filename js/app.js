@@ -9,6 +9,7 @@
     email: document.getElementById("email"),
     password: document.getElementById("password"),
     q: document.getElementById("q"),
+    searchClear: document.getElementById("searchClear"),
     sourceSelect: document.getElementById("sourceSelect"),
     searchForm: document.getElementById("searchForm"),
     results: document.getElementById("results"),
@@ -150,6 +151,11 @@
       node.placeholder = window.ht(node.getAttribute("data-i18n-placeholder"));
     });
     if (els.q) els.q.placeholder = window.ht("search");
+    if (els.searchClear) {
+      const label = window.ht("clearSearch");
+      els.searchClear.title = label;
+      els.searchClear.setAttribute("aria-label", label);
+    }
     if (els.profileBtn) {
       els.profileBtn.title = window.ht("profile");
       els.profileBtn.setAttribute("aria-label", window.ht("profile"));
@@ -553,6 +559,7 @@
     if (ev) ev.preventDefault();
     const o = opts || {};
     if (o.q != null && els.q) els.q.value = String(o.q);
+    syncSearchClear();
     const q = els.q.value.trim();
     const reset = o.reset !== false;
     const fromUrl = o.fromUrl;
@@ -688,6 +695,10 @@
     if (els.fav) els.fav.classList.toggle("fav-managing", favManage);
     if (els.favManageBar) els.favManageBar.hidden = !favManage;
     if (els.favManageBtn) els.favManageBtn.classList.toggle("is-on", favManage);
+    if (favManage && els.ptrFav) {
+      els.ptrFav.hidden = true;
+      els.ptrFav.style.setProperty("--ptr-y", "0px");
+    }
     renderActors(favActorsCache);
     renderFavVideos(favVideosCache);
   }
@@ -899,16 +910,18 @@
     }
   }
 
-  function wirePullToRefresh(pane, indicator, onRefresh) {
+  function wirePullToRefresh(pane, indicator, onRefresh, opts) {
     if (!pane || !indicator) return;
     let startY = 0;
     let pulling = false;
     let refreshing = false;
+    const blocked = () =>
+      !!(opts && typeof opts.isBlocked === "function" && opts.isBlocked());
 
     pane.addEventListener(
       "touchstart",
       (e) => {
-        if (pane.scrollTop > 0 || refreshing) return;
+        if (blocked() || pane.scrollTop > 0 || refreshing) return;
         startY = e.touches[0].clientY;
         pulling = true;
       },
@@ -918,13 +931,15 @@
     pane.addEventListener(
       "touchmove",
       (e) => {
-        if (!pulling || refreshing) return;
+        if (!pulling || refreshing || blocked()) return;
         const target = e.target;
         if (
           target &&
           (target.id === "q" ||
             (target.closest &&
-              (target.closest("#q") || target.closest(".search-bar input"))))
+              (target.closest("#q") ||
+                target.closest(".search-bar input") ||
+                target.closest("[data-drag-handle]"))))
         ) {
           return;
         }
@@ -948,6 +963,10 @@
         const dy =
           (e.changedTouches[0] && e.changedTouches[0].clientY) - startY;
         indicator.style.setProperty("--ptr-y", "0px");
+        if (blocked()) {
+          indicator.hidden = true;
+          return;
+        }
         if (dy > 70 && pane.scrollTop <= 0 && !refreshing) {
           refreshing = true;
           indicator.hidden = false;
@@ -964,6 +983,11 @@
       },
       { passive: true }
     );
+  }
+
+  function syncSearchClear() {
+    if (!els.searchClear || !els.q) return;
+    els.searchClear.hidden = !String(els.q.value || "").length;
   }
 
   function setLoginLoading(on) {
@@ -1161,6 +1185,23 @@
   els.searchForm.addEventListener("submit", (e) =>
     runSearch(e, { reset: true })
   );
+  if (els.q) {
+    els.q.addEventListener("input", syncSearchClear);
+    syncSearchClear();
+  }
+  if (els.searchClear) {
+    els.searchClear.addEventListener("click", async () => {
+      if (!els.q) return;
+      els.q.value = "";
+      syncSearchClear();
+      await runSearch(null, { reset: true, q: "" });
+      try {
+        els.q.focus({ preventScroll: true });
+      } catch (_) {
+        els.q.focus();
+      }
+    });
+  }
   if (els.profileBtn) {
     els.profileBtn.addEventListener("click", openFavorites);
   }
@@ -1298,9 +1339,14 @@
   wirePullToRefresh(els.appScroll, els.ptrApp, async () => {
     if (feedLoaded) await runSearch(null, { reset: false, replaceUrl: true });
   });
-  wirePullToRefresh(els.favScroll, els.ptrFav, async () => {
-    await openFavorites();
-  });
+  wirePullToRefresh(
+    els.favScroll,
+    els.ptrFav,
+    async () => {
+      await openFavorites();
+    },
+    { isBlocked: () => favManage }
+  );
 
   updatePager();
   boot();

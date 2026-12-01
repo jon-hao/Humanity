@@ -1110,12 +1110,25 @@ select {
   z-index: 3;
 }
 
-.card.fav-manage.is-dragging {
-  opacity: 0.55;
+.card.fav-manage.is-dragging,
+.actor-chip.is-dragging {
+  opacity: 0.98;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+  z-index: 80;
+  cursor: grabbing;
 }
 
-.actor-chip.is-dragging {
-  opacity: 0.55;
+.card.is-drag-placeholder,
+.actor-chip.is-drag-placeholder {
+  opacity: 0.28;
+  border-style: dashed;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.card.is-drag-placeholder *,
+.actor-chip.is-drag-placeholder * {
+  visibility: hidden;
 }
 
 .fav-check {

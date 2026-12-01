@@ -32,8 +32,8 @@ cp -R index.html player.html styles.css js icons icon.svg favicon.png manifest.w
     exit 0
   fi
   git commit -m "deploy: sync static site from main"
-  HTTP_PROXY="${HTTP_PROXY:-http://127.0.0.1:8118}" \
-  HTTPS_PROXY="${HTTPS_PROXY:-http://127.0.0.1:8118}" \
+  # Prefer direct git push; only keep an existing proxy if one is already set.
+  env -u ALL_PROXY -u all_proxy \
     git -c http.version=HTTP/1.1 push -u origin HEAD:gh-pages
   echo "live: https://jon-hao.github.io/Humanity/"
 )
